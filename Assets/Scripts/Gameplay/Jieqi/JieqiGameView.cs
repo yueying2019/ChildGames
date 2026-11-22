@@ -56,6 +56,16 @@ namespace SmallGames
         public Material HalfGray;
         public Sprite HintRing;
         public JieqiHintArrow HintArrow;
+        public Button HintButton;
+        public Button DrawButton;
+        public Button ResignButton;
+        public GameObject LanAsk;
+        public Text LanAskTitle;
+        public Text LanAskMessage;
+        public Text LanAskYesLabel;
+        public Text LanAskNoLabel;
+        public Button LanAskYes;
+        public Button LanAskNo;
 
         readonly List<JieqiPieceView> _pool = new List<JieqiPieceView>(48);
         readonly List<JieqiPieceView> _heldPool = new List<JieqiPieceView>(16);
@@ -87,6 +97,7 @@ namespace SmallGames
         Coroutine _hold;
         bool _holding;
         bool _endReveal;
+        bool _seatBlack;
         int _hintFromX = -1;
         int _hintFromY = -1;
         int _hintToX = -1;
@@ -94,6 +105,9 @@ namespace SmallGames
         float _hintBend;
 
         public event Action Changed;
+
+        /// <summary>本机刚走完的一步。局域网在这里把着法发给对方。</summary>
+        public event Action<JieqiStep> LocalMove;
 
         public void Play(JieqiMatch match)
         {
@@ -114,6 +128,19 @@ namespace SmallGames
         }
 
         /// <summary>对局结束后立刻停手，并把还没揭开的子按真身显示成半灰。结算由对局晚一点再开。</summary>
+        /// <summary>黑方座位把棋盘转过来，让自己的子在下方。</summary>
+        public void SetSeat(JieqiCamp camp)
+        {
+            _seatBlack = camp == JieqiCamp.Black;
+            Refresh();
+        }
+
+        /// <summary>对方传来的一步。不再转发回去。</summary>
+        public void PlayIncoming(JieqiStep step)
+        {
+            FinishMove(step, true);
+        }
+
         public void ShowEndReveal()
         {
             _endReveal = true;
@@ -207,6 +234,114 @@ namespace SmallGames
             _locked = locked;
             if (!locked)
                 ScheduleAi();
+        }
+
+        public event System.Action HintClicked;
+        public event System.Action LanDrawClicked;
+        public event System.Action LanResignClicked;
+
+        bool _lanBound;
+        System.Action _lanYes;
+        System.Action _lanNo;
+
+        /// <summary>棋盘左侧提示按钮。编辑残局时关掉。</summary>
+        public void SetHintVisible(bool visible)
+        {
+            EnsureLanBound();
+            if (HintButton != null)
+                HintButton.gameObject.SetActive(visible);
+            RefreshSideBar();
+        }
+
+        /// <summary>联机时才显示求和、认输。和提示一起在棋盘左侧。</summary>
+        public void SetLanActions(bool visible)
+        {
+            EnsureLanBound();
+            if (DrawButton != null)
+                DrawButton.gameObject.SetActive(visible);
+            if (ResignButton != null)
+                ResignButton.gameObject.SetActive(visible);
+            RefreshSideBar();
+        }
+
+        void RefreshSideBar()
+        {
+            var hintOn = HintButton != null && HintButton.gameObject.activeSelf;
+            var lanOn = DrawButton != null && DrawButton.gameObject.activeSelf;
+            Transform bar = null;
+            if (HintButton != null)
+                bar = HintButton.transform.parent;
+            else if (DrawButton != null)
+                bar = DrawButton.transform.parent;
+            if (bar != null)
+                bar.gameObject.SetActive(hintOn || lanOn);
+        }
+
+        /// <summary>二次确认，或对方是否同意和棋。点按钮后先收起，再执行回调。</summary>
+        public void ShowLanAsk(string title, string message, string yes, string no, System.Action onYes, System.Action onNo)
+        {
+            EnsureLanBound();
+            _lanYes = onYes;
+            _lanNo = onNo;
+            if (LanAskTitle != null)
+                LanAskTitle.text = title;
+            if (LanAskMessage != null)
+                LanAskMessage.text = message;
+            if (LanAskYesLabel != null)
+                LanAskYesLabel.text = yes;
+            if (LanAskNoLabel != null)
+                LanAskNoLabel.text = no;
+            if (LanAsk != null)
+                LanAsk.SetActive(true);
+        }
+
+        public void HideLanAsk()
+        {
+            _lanYes = null;
+            _lanNo = null;
+            if (LanAsk != null)
+                LanAsk.SetActive(false);
+        }
+
+        void EnsureLanBound()
+        {
+            if (_lanBound)
+                return;
+            _lanBound = true;
+            EnsureClick(HintButton);
+            EnsureClick(DrawButton);
+            EnsureClick(ResignButton);
+            EnsureClick(LanAskYes);
+            EnsureClick(LanAskNo);
+            WireButton(HintButton, () =>
+            {
+                if (HintClicked != null)
+                    HintClicked();
+            });
+            WireButton(DrawButton, () =>
+            {
+                if (LanDrawClicked != null)
+                    LanDrawClicked();
+            });
+            WireButton(ResignButton, () =>
+            {
+                if (LanResignClicked != null)
+                    LanResignClicked();
+            });
+            WireButton(LanAskYes, () =>
+            {
+                var yes = _lanYes;
+                HideLanAsk();
+                if (yes != null)
+                    yes();
+            });
+            WireButton(LanAskNo, () =>
+            {
+                var no = _lanNo;
+                HideLanAsk();
+                if (no != null)
+                    no();
+            });
         }
 
         /// <summary>退回上一步。电脑正在想也会停掉，悔完不再自动替电脑走。</summary>
@@ -437,6 +572,8 @@ namespace SmallGames
         /// <summary>吃子且动效开着时，先锁住操作。终局由对局去揭暗子并晚点开结算，这里只等动画收沙盘。</summary>
         void FinishMove(JieqiStep step, bool fromAi)
         {
+            if (!fromAi && step.Ok)
+                LocalMove?.Invoke(step);
             ClearHint();
             if (_editor && _match != null)
                 _match.Engine.EditorClearUndo();
@@ -555,9 +692,20 @@ namespace SmallGames
             var board = HintArrow != null ? HintArrow.transform.parent as RectTransform : PieceLayer;
             var width = board != null && board.rect.width > 1f ? board.rect.width : BoardWidth;
             var height = board != null && board.rect.height > 1f ? board.rect.height : BoardHeight;
-            var nx = FileX[x] / (float)BoardWidth;
-            var ny = 1f - RankY[y] / (float)BoardHeight;
+            ScreenAnchor(x, y, out var nx, out var ny);
             return new Vector2((nx - 0.5f) * width, (ny - 0.5f) * height);
+        }
+
+        void ScreenAnchor(int x, int y, out float nx, out float ny)
+        {
+            if (_seatBlack)
+            {
+                x = JieqiEngine.Files - 1 - x;
+                y = JieqiEngine.Ranks - 1 - y;
+            }
+
+            nx = FileX[x] / (float)BoardWidth;
+            ny = 1f - RankY[y] / (float)BoardHeight;
         }
 
         void ShowGlow(int x, int y, float size, Color color, bool pop)
@@ -816,8 +964,7 @@ namespace SmallGames
             var rect = view.transform as RectTransform;
             if (rect != null)
             {
-                var nx = FileX[x] / (float)BoardWidth;
-                var ny = 1f - RankY[y] / (float)BoardHeight;
+                ScreenAnchor(x, y, out var nx, out var ny);
                 rect.anchorMin = new Vector2(nx, ny);
                 rect.anchorMax = new Vector2(nx, ny);
                 rect.pivot = new Vector2(0.5f, 0.5f);
@@ -1164,7 +1311,20 @@ namespace SmallGames
 
             if (bx < 0)
                 return;
+            if (_seatBlack)
+            {
+                bx = JieqiEngine.Files - 1 - bx;
+                by = JieqiEngine.Ranks - 1 - by;
+            }
+
             OnEditorSquare(bx, by);
+        }
+
+        static void EnsureClick(Button button)
+        {
+            if (button == null || button.GetComponent<UiClickRelay>() != null)
+                return;
+            button.gameObject.AddComponent<UiClickRelay>();
         }
 
         static void WireButton(Button button, UnityEngine.Events.UnityAction click)

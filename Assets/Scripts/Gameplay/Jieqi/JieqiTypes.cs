@@ -29,7 +29,8 @@ namespace SmallGames
     public enum JieqiPlayMode
     {
         TwoPlayer = 0,
-        VersusAi = 1
+        VersusAi = 1,
+        Lan = 2
     }
 
     public struct JieqiMove

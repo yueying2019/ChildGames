@@ -10,6 +10,10 @@ namespace SmallGames
     public class JieqiSession : GameSessionBase
     {
         public const int EditorLevelIndex = 1000;
+        public const int SkillLanHostLevelIndex = 2100;
+        public const int SkillLanGuestLevelIndex = 2101;
+        public const int JieqiLanHostLevelIndex = 2200;
+        public const int JieqiLanGuestLevelIndex = 2201;
 
         public override GameModeType Mode => SkillMatch ? GameModeType.SkillXiangqi : GameModeType.Jieqi;
 
@@ -26,7 +30,40 @@ namespace SmallGames
 
         bool _finished;
         bool _editor;
+        enum LanPrompt
+        {
+            None,
+            ConfirmDraw,
+            ConfirmResign,
+            WaitDraw,
+            AnswerDraw
+        }
+
+        bool _lan;
+        bool _lanHost;
+        bool _lanReady;
+        bool _lanBoardReady;
+        string _lanFail;
+        string _guestIp;
+        int _lanSeed;
+        XiangqiLanLink _link;
+        LanPrompt _ask;
         Coroutine _endReveal;
+
+        public static bool IsSkillLanIndex(int levelIndex)
+        {
+            return levelIndex == SkillLanHostLevelIndex || levelIndex == SkillLanGuestLevelIndex;
+        }
+
+        public static bool IsJieqiLanIndex(int levelIndex)
+        {
+            return levelIndex == JieqiLanHostLevelIndex || levelIndex == JieqiLanGuestLevelIndex;
+        }
+
+        public static bool IsLanIndex(int levelIndex)
+        {
+            return IsSkillLanIndex(levelIndex) || IsJieqiLanIndex(levelIndex);
+        }
 
         public static bool IsEditorIndex(int levelIndex)
         {
@@ -38,6 +75,13 @@ namespace SmallGames
             AudioManager.Instance?.HoldBgm();
             _finished = false;
             _editor = false;
+            _lan = false;
+            _lanHost = false;
+            _lanReady = false;
+            _lanBoardReady = false;
+            _lanFail = null;
+            _lanSeed = 1;
+            _ask = LanPrompt.None;
             _match = new JieqiMatch();
             _puzzleTitle = null;
             if (SkillMatch && IsEditorIndex(LevelIndex))
@@ -48,6 +92,18 @@ namespace SmallGames
                     JieqiPlayMode.TwoPlayer,
                     JieqiCamp.Red,
                     Random.Range(1, int.MaxValue));
+                _lanBoardReady = true;
+            }
+            else if (SkillMatch && IsSkillLanIndex(LevelIndex))
+            {
+                _lan = true;
+                _lanHost = LevelIndex == SkillLanHostLevelIndex;
+                _match.Engine.DealSkill();
+                _match.StartOnCurrent(
+                    JieqiPlayMode.Lan,
+                    _lanHost ? JieqiCamp.Red : JieqiCamp.Black,
+                    1);
+                _lanBoardReady = true;
             }
             else if (SkillMatch)
             {
@@ -57,6 +113,19 @@ namespace SmallGames
                     versusAi ? JieqiPlayMode.VersusAi : JieqiPlayMode.TwoPlayer,
                     JieqiCamp.Red,
                     Random.Range(1, int.MaxValue));
+                _lanBoardReady = true;
+            }
+            else if (IsJieqiLanIndex(LevelIndex))
+            {
+                // 揭棋联机：房主先发牌；加入方等 Hello 里的种子再 Deal，保证暗子一致。
+                _lan = true;
+                _lanHost = LevelIndex == JieqiLanHostLevelIndex;
+                if (_lanHost)
+                {
+                    _lanSeed = Random.Range(1, int.MaxValue);
+                    _match.Start(JieqiPlayMode.Lan, _lanSeed, JieqiCamp.Red);
+                    _lanBoardReady = true;
+                }
             }
             else if (JieqiEndgameCatalog.IsLevelIndex(LevelIndex))
             {
@@ -64,6 +133,7 @@ namespace SmallGames
                 _puzzleTitle = JieqiEndgameCatalog.Title(index);
                 JieqiEndgameCatalog.Load(_match.Engine, index);
                 _match.StartOnCurrent(JieqiPlayMode.VersusAi, JieqiCamp.Red, Random.Range(1, int.MaxValue));
+                _lanBoardReady = true;
             }
             else if (IsEditorIndex(LevelIndex))
             {
@@ -72,6 +142,7 @@ namespace SmallGames
                     JieqiPlayMode.TwoPlayer,
                     Random.Range(1, int.MaxValue),
                     JieqiCamp.Red);
+                _lanBoardReady = true;
             }
             else
             {
@@ -80,6 +151,7 @@ namespace SmallGames
                     versusAi ? JieqiPlayMode.VersusAi : JieqiPlayMode.TwoPlayer,
                     Random.Range(1, int.MaxValue),
                     JieqiCamp.Red);
+                _lanBoardReady = true;
             }
 
             _view = UiPrefabs.Instantiate<JieqiGameView>(UiPrefabs.JieqiView, Root);
@@ -87,11 +159,294 @@ namespace SmallGames
                 return;
 
             _view.Changed += OnChanged;
-            _view.Play(_match);
+            _view.HintClicked += OnHintClicked;
+            if (_lanBoardReady)
+                _view.Play(_match);
             if (_editor)
                 _view.BeginEditor(SkillMatch);
-            _view.SetLocked(IsPaused);
+            _view.SetHintVisible(!_editor);
+            _view.SetLanActions(false);
+            if (_lan)
+            {
+                _view.LocalMove += OnLocalMove;
+                _view.LanDrawClicked += OnLanDraw;
+                _view.LanResignClicked += OnLanResign;
+                _view.SetSeat(_lanHost ? JieqiCamp.Red : JieqiCamp.Black);
+                _view.SetLocked(true);
+                BeginLan();
+            }
+            else
+            {
+                _view.SetLocked(IsPaused);
+            }
+
             Sync();
+        }
+
+        void Update()
+        {
+            if (!_lan || _link == null || _lanFail != null)
+                return;
+            if (!_lanReady)
+            {
+                if (_link.Failed)
+                {
+                    FailLan();
+                    return;
+                }
+
+                if (!_link.Ready)
+                    return;
+                if (!EnsureLanBoard())
+                {
+                    FailLan("开局对不上");
+                    return;
+                }
+
+                _lanReady = true;
+                if (_view != null)
+                    _view.SetLanActions(!_finished);
+                LockBoard();
+                Sync();
+            }
+
+            while (_link.TryTake(out var kind, out var fromX, out var fromY, out var toX, out var toY, out var ply))
+            {
+                if (_finished)
+                    continue;
+                if (kind == XiangqiLanLink.InboxMove)
+                {
+                    if (_match == null || ply != _match.PlyCount + 1 || !_match.PlayRemote(fromX, fromY, toX, toY, out var step))
+                    {
+                        FailLan("着法对不上");
+                        return;
+                    }
+
+                    _view.PlayIncoming(step);
+                    continue;
+                }
+
+                ApplyLanNotice(kind);
+            }
+
+            if (_link.Failed && !_finished)
+                FailLan();
+        }
+
+        void BeginLan()
+        {
+            _link = new XiangqiLanLink();
+            var kind = SkillMatch ? XiangqiLanKind.Skill : XiangqiLanKind.Jieqi;
+            if (!_lanHost && string.IsNullOrEmpty(_guestIp))
+                _guestIp = XiangqiLanBrowser.TakeJoin(kind);
+            var ok = _lanHost
+                ? _link.StartHost(kind, _lanSeed)
+                : _link.StartGuest(kind, _guestIp);
+            if (ok)
+                return;
+            FailLan();
+            _link.Dispose();
+            _link = null;
+        }
+
+        /// <summary>揭棋加入方在拿到种子后才摆盘。技能象棋开局时已经摆好。</summary>
+        bool EnsureLanBoard()
+        {
+            if (_lanBoardReady)
+                return true;
+            if (_lanHost || _link == null || _view == null || _match == null)
+                return false;
+            var seed = _link.DealSeed;
+            if (seed < 1)
+                return false;
+            _lanSeed = seed;
+            _match.Start(JieqiPlayMode.Lan, seed, JieqiCamp.Black);
+            _view.Play(_match);
+            _lanBoardReady = true;
+            return true;
+        }
+
+        void OnLocalMove(JieqiStep step)
+        {
+            if (!_lanReady || _link == null || _match == null)
+                return;
+            _link.SendMove(step.Move.FromX, step.Move.FromY, step.Move.ToX, step.Move.ToY, _match.PlyCount);
+        }
+
+        void FailLan(string message = null)
+        {
+            if (_finished || _lanFail != null)
+                return;
+            if (!string.IsNullOrEmpty(message))
+                _lanFail = message;
+            else if (_link != null && !string.IsNullOrEmpty(_link.FailMessage))
+                _lanFail = _link.FailMessage;
+            else
+                _lanFail = "连接断了";
+            _lanReady = false;
+            _ask = LanPrompt.None;
+            UIManager.Instance?.ShowToast(_lanFail);
+            if (_view != null)
+            {
+                _view.HideLanAsk();
+                _view.SetLanActions(false);
+                _view.SetLocked(true);
+            }
+
+            Sync();
+        }
+
+        void OnLanDraw()
+        {
+            if (!CanLanAct())
+            {
+                if (_ask == LanPrompt.WaitDraw)
+                    UIManager.Instance?.ShowToast("请等对方回应");
+                return;
+            }
+
+            _ask = LanPrompt.ConfirmDraw;
+            LockBoard();
+            _view.ShowLanAsk("请求和棋", "向对方求和？", "确定", "取消", ConfirmDraw, CancelAsk);
+        }
+
+        void OnLanResign()
+        {
+            if (!CanLanAct())
+            {
+                if (_ask == LanPrompt.WaitDraw)
+                    UIManager.Instance?.ShowToast("请等对方回应");
+                return;
+            }
+
+            _ask = LanPrompt.ConfirmResign;
+            LockBoard();
+            _view.ShowLanAsk("认输", "认输后本局失败，确定吗？", "确定", "取消", ConfirmResign, CancelAsk);
+        }
+
+        bool CanLanAct()
+        {
+            return _lan && _lanReady && !_finished && _lanFail == null && _ask == LanPrompt.None
+                && _link != null && _match != null && _view != null && !IsPaused
+                && _match.Engine.Outcome == JieqiOutcome.Playing;
+        }
+
+        void ConfirmDraw()
+        {
+            if (_ask != LanPrompt.ConfirmDraw || _link == null || _finished)
+                return;
+            _link.SendDrawAsk();
+            _ask = LanPrompt.WaitDraw;
+            LockBoard();
+            Sync();
+        }
+
+        void ConfirmResign()
+        {
+            if (_ask != LanPrompt.ConfirmResign || _link == null || _finished)
+                return;
+            _link.SendResign();
+            var winner = _match != null && _match.HumanCamp == JieqiCamp.Red
+                ? JieqiOutcome.BlackWin
+                : JieqiOutcome.RedWin;
+            FinishAgreed(winner);
+        }
+
+        void CancelAsk()
+        {
+            if (_ask != LanPrompt.ConfirmDraw && _ask != LanPrompt.ConfirmResign)
+                return;
+            _ask = LanPrompt.None;
+            LockBoard();
+        }
+
+        void AcceptDraw()
+        {
+            if (_ask != LanPrompt.AnswerDraw || _link == null || _finished)
+                return;
+            _link.SendDrawAnswer(true);
+            FinishAgreed(JieqiOutcome.Draw);
+        }
+
+        void RefuseDraw()
+        {
+            if (_ask != LanPrompt.AnswerDraw || _link == null || _finished)
+                return;
+            _link.SendDrawAnswer(false);
+            _ask = LanPrompt.None;
+            LockBoard();
+            Sync();
+        }
+
+        void ApplyLanNotice(byte kind)
+        {
+            if (_finished || _match == null || _view == null)
+                return;
+            if (kind == XiangqiLanLink.InboxResign)
+            {
+                var winner = _match.HumanCamp == JieqiCamp.Red
+                    ? JieqiOutcome.RedWin
+                    : JieqiOutcome.BlackWin;
+                FinishAgreed(winner);
+                return;
+            }
+
+            if (kind == XiangqiLanLink.InboxDrawAsk)
+            {
+                if (_ask == LanPrompt.WaitDraw)
+                {
+                    FinishAgreed(JieqiOutcome.Draw);
+                    return;
+                }
+
+                _ask = LanPrompt.AnswerDraw;
+                LockBoard();
+                _view.ShowLanAsk("和棋请求", "对方请求和棋，是否同意？", "同意", "拒绝", AcceptDraw, RefuseDraw);
+                Sync();
+                return;
+            }
+
+            if (kind == XiangqiLanLink.InboxDrawYes)
+            {
+                if (_ask != LanPrompt.WaitDraw)
+                    return;
+                FinishAgreed(JieqiOutcome.Draw);
+                return;
+            }
+
+            if (kind == XiangqiLanLink.InboxDrawNo)
+            {
+                if (_ask != LanPrompt.WaitDraw)
+                    return;
+                _ask = LanPrompt.None;
+                UIManager.Instance?.ShowToast("对方拒绝和棋");
+                LockBoard();
+                Sync();
+            }
+        }
+
+        /// <summary>双方都已知道终局。先停输入，再走原来的揭子和结算。</summary>
+        void FinishAgreed(JieqiOutcome outcome)
+        {
+            _ask = LanPrompt.None;
+            if (_view != null)
+            {
+                _view.HideLanAsk();
+                _view.SetHintVisible(false);
+                _view.SetLanActions(false);
+            }
+
+            if (_match == null || _finished)
+                return;
+            _match.AgreeOutcome(outcome);
+            OnChanged();
+        }
+
+        void LockBoard()
+        {
+            if (_view == null)
+                return;
+            _view.SetLocked(IsPaused || _finished || (_lan && !_lanReady) || _ask != LanPrompt.None);
         }
 
         protected override void OnRestart()
@@ -108,8 +463,12 @@ namespace SmallGames
 
         protected override void OnPauseChanged(bool paused)
         {
-            if (_view != null)
-                _view.SetLocked(paused || _finished);
+            LockBoard();
+        }
+
+        void OnHintClicked()
+        {
+            ShowHint();
         }
 
         /// <summary>提示当前行棋方一步较有利的走法。结算等待和暂停时不标。</summary>
@@ -130,6 +489,12 @@ namespace SmallGames
         {
             if (IsPaused || _view == null)
                 return;
+            if (_lan)
+            {
+                UIManager.Instance?.ShowToast("联机不能悔棋");
+                return;
+            }
+
             var finished = _finished;
             CancelEndReveal();
             _finished = false;
@@ -158,6 +523,10 @@ namespace SmallGames
         {
             if (_match == null)
                 return "新规揭棋";
+            if (_lanFail != null)
+                return _lanFail;
+            if (_lan && !_lanReady)
+                return _lanHost ? "等待加入 " + XiangqiLanNet.LocalIp() : "正在连接";
             var outcome = _match.Engine.Outcome;
             var head = string.IsNullOrEmpty(_puzzleTitle) ? null : _puzzleTitle;
             if (outcome == JieqiOutcome.Draw)
@@ -166,6 +535,10 @@ namespace SmallGames
                 return Join(head, "红方胜");
             if (outcome == JieqiOutcome.BlackWin)
                 return Join(head, "黑方胜");
+            if (_ask == LanPrompt.WaitDraw)
+                return Join(head, "等待对方回应和棋");
+            if (_ask == LanPrompt.AnswerDraw)
+                return Join(head, "对方请求和棋");
             if (_match.AiToMove)
                 return Join(head, "电脑在想");
             return Join(head, _match.Engine.Turn == JieqiCamp.Red ? "红方走" : "黑方走");
@@ -183,8 +556,12 @@ namespace SmallGames
                 return;
 
             _finished = true;
+            _ask = LanPrompt.None;
             if (_view != null)
             {
+                _view.HideLanAsk();
+                _view.SetHintVisible(false);
+                _view.SetLanActions(false);
                 _view.SetLocked(true);
                 _view.ShowEndReveal();
             }
@@ -266,9 +643,19 @@ namespace SmallGames
         void Unbind()
         {
             CancelEndReveal();
+            if (_link != null)
+            {
+                _link.Dispose();
+                _link = null;
+            }
+
             if (_view == null)
                 return;
             _view.Changed -= OnChanged;
+            _view.HintClicked -= OnHintClicked;
+            _view.LocalMove -= OnLocalMove;
+            _view.LanDrawClicked -= OnLanDraw;
+            _view.LanResignClicked -= OnLanResign;
             _view = null;
         }
     }

@@ -60,6 +60,7 @@ namespace SmallGames
             // 教学关不扣体力：新手第一步就被体力卡住最劝退。残局编辑也不扣。
             if (!TutorialCatalog.IsIndex(levelIndex)
                 && !IsEndgameEditor(mode, levelIndex)
+                && !IsXiangqiLan(mode, levelIndex)
                 && !TrySpendEnergy())
                 return;
 
@@ -143,7 +144,7 @@ namespace SmallGames
                 levelId = LianliankanSession.CustomLevelIndex;
             // 教学关不写「上次玩的关」，否则选关页会把第 0 关高亮成上次进度。
             // 每日挑战记在每日格子上，不把抽中的正式关标成上次。残局编辑也不是一关。
-            if (!isTutorial && !IsEndgameEditor(mode, levelIndex))
+            if (!isTutorial && !IsEndgameEditor(mode, levelIndex) && !IsXiangqiLan(mode, levelIndex))
                 ProgressRepository.SetLastPlayed(mode, session.IsDaily ? DailyCatalog.LevelId : levelId);
 
             if (mode != GameModeType.Lianliankan && mode != GameModeType.Sheep && mode != GameModeType.Match3)
@@ -387,6 +388,15 @@ namespace SmallGames
                 return true;
             return (mode == GameModeType.Jieqi || mode == GameModeType.SkillXiangqi)
                 && JieqiSession.IsEditorIndex(levelIndex);
+        }
+
+        static bool IsXiangqiLan(GameModeType mode, int levelIndex)
+        {
+            if (mode == GameModeType.SkillXiangqi)
+                return JieqiSession.IsSkillLanIndex(levelIndex);
+            if (mode == GameModeType.Jieqi)
+                return JieqiSession.IsJieqiLanIndex(levelIndex);
+            return false;
         }
 
         private bool TrySpendEnergy()

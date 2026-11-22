@@ -97,6 +97,37 @@ namespace SmallGames
             return Commit(move.FromX, move.FromY, move.ToX, move.ToY, out step);
         }
 
+        /// <summary>和棋或认输。不记着法，调用方负责打开结算。</summary>
+        public void AgreeOutcome(JieqiOutcome outcome)
+        {
+            if (outcome == JieqiOutcome.Playing || _engine.Outcome != JieqiOutcome.Playing)
+                return;
+            _engine.SetOutcome(outcome);
+        }
+
+        /// <summary>已经下出去的步数。局域网用来对上对方传来的步号。</summary>
+        public int PlyCount => _marks.Count;
+
+        /// <summary>走对方传来的一步。只有轮到对方时才接受。</summary>
+        public bool PlayRemote(int fromX, int fromY, int toX, int toY, out JieqiStep step)
+        {
+            if (Mode != JieqiPlayMode.Lan || _engine.Outcome != JieqiOutcome.Playing)
+            {
+                step = Ended();
+                return false;
+            }
+
+            if (_engine.Turn == HumanCamp)
+            {
+                step = default;
+                step.Message = "还没轮到对方";
+                step.Outcome = _engine.Outcome;
+                return false;
+            }
+
+            return Commit(fromX, fromY, toX, toY, out step);
+        }
+
         /// <summary>当前行棋方评分最高的一步。暗子只盲抽一次，不看真实底牌。同一局面重复点提示，走法不变。</summary>
         public bool TryHint(out JieqiMove move)
         {

@@ -32,8 +32,9 @@ namespace SmallGames
                 RulesButton.gameObject.SetActive(jieqi);
             if (UndoButton != null)
                 UndoButton.gameObject.SetActive(jieqi);
+            // 提示改到棋盘左侧，顶栏不再显示。
             if (HintButton != null)
-                HintButton.gameObject.SetActive(jieqi);
+                HintButton.gameObject.SetActive(false);
         }
 
         void ShowHint()

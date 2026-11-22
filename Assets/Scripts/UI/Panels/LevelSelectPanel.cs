@@ -15,6 +15,9 @@ namespace SmallGames
         private readonly List<LevelSelectCellView> _cells = new List<LevelSelectCellView>(16);
         private GameModeType _mode;
         private bool _jieqiEndgames;
+        private bool _lanLobby;
+        private XiangqiLanKind _lanKind;
+        private XiangqiLanBrowser _lanBrowser;
 
         public override void BindListeners()
         {
@@ -28,6 +31,8 @@ namespace SmallGames
             base.OnOpen(payload);
             _mode = payload is GameModeType mode ? mode : GameModeType.Lianliankan;
             _jieqiEndgames = false;
+            _lanLobby = false;
+            StopLanBrowse();
             RefreshTitle();
             Rebuild();
             AdDirector.ShowLobbyBanner();
@@ -35,8 +40,17 @@ namespace SmallGames
 
         private void Update()
         {
-            if (!IsOpen)
+            if (!IsOpen || !_lanLobby || _lanBrowser == null)
                 return;
+            if (_lanBrowser.Poll())
+                Rebuild();
+        }
+
+        public override void OnClose()
+        {
+            StopLanBrowse();
+            _lanLobby = false;
+            base.OnClose();
         }
 
         private void CloseSelf()
@@ -44,6 +58,15 @@ namespace SmallGames
             if (_mode == GameModeType.Jieqi && _jieqiEndgames)
             {
                 _jieqiEndgames = false;
+                RefreshTitle();
+                Rebuild();
+                return;
+            }
+
+            if (_lanLobby)
+            {
+                _lanLobby = false;
+                StopLanBrowse();
                 RefreshTitle();
                 Rebuild();
                 return;
@@ -64,6 +87,12 @@ namespace SmallGames
                 return;
             }
 
+            if (_lanLobby)
+            {
+                TitleText.text = "局域网";
+                return;
+            }
+
             var title = GameModeCatalog.Get(_mode).Title;
             var capacity = StarCatalog.Capacity(_mode);
             TitleText.text = capacity > 0
@@ -79,13 +108,19 @@ namespace SmallGames
             CellPrefab.gameObject.SetActive(false);
             if (_mode == GameModeType.Jieqi)
             {
-                RebuildJieqi();
+                if (_lanLobby)
+                    RebuildLanLobby();
+                else
+                    RebuildJieqi();
                 return;
             }
 
             if (_mode == GameModeType.SkillXiangqi)
             {
-                RebuildSkillXiangqi();
+                if (_lanLobby)
+                    RebuildLanLobby();
+                else
+                    RebuildSkillXiangqi();
                 return;
             }
 
@@ -180,6 +215,29 @@ namespace SmallGames
             }
 
             ApplyGridLayout();
+            EnsureCells(5);
+            for (var i = 5; i < _cells.Count; i++)
+                _cells[i].gameObject.SetActive(false);
+
+            _cells[0].gameObject.SetActive(true);
+            _cells[1].gameObject.SetActive(true);
+            _cells[2].gameObject.SetActive(true);
+            _cells[3].gameObject.SetActive(true);
+            _cells[4].gameObject.SetActive(true);
+            _cells[0].BindPlain("双人", "面对面", "两人轮流走",
+                () => GameManager.Instance.StartGame(GameModeType.Jieqi, 0));
+            _cells[1].BindPlain("人机", "对电脑", "你执红先走",
+                () => GameManager.Instance.StartGame(GameModeType.Jieqi, 1));
+            _cells[2].BindPlain("残局", "固定局面", "红先走", ShowJieqiEndgames);
+            _cells[3].BindPlain("自定义", "自己摆", "定制棋局",
+                () => GameManager.Instance.StartGame(GameModeType.Jieqi, JieqiSession.EditorLevelIndex));
+            _cells[4].BindPlain("联机", "同WiFi", "开房或加入",
+                () => ShowLanLobby(XiangqiLanKind.Jieqi));
+        }
+
+        private void RebuildSkillXiangqi()
+        {
+            ApplyGridLayout();
             EnsureCells(4);
             for (var i = 4; i < _cells.Count; i++)
                 _cells[i].gameObject.SetActive(false);
@@ -189,30 +247,74 @@ namespace SmallGames
             _cells[2].gameObject.SetActive(true);
             _cells[3].gameObject.SetActive(true);
             _cells[0].BindPlain("双人", "面对面", "两人轮流走",
-                () => GameManager.Instance.StartGame(GameModeType.Jieqi, 0));
-            _cells[1].BindPlain("人机", "对电脑", "你执红先走",
-                () => GameManager.Instance.StartGame(GameModeType.Jieqi, 1));
-            _cells[2].BindPlain("残局", "固定局面", "红先走", ShowJieqiEndgames);
-            _cells[3].BindPlain("自定义", "自己摆", "定制棋局",
-                () => GameManager.Instance.StartGame(GameModeType.Jieqi, JieqiSession.EditorLevelIndex));
-        }
-
-        private void RebuildSkillXiangqi()
-        {
-            ApplyGridLayout();
-            EnsureCells(3);
-            for (var i = 3; i < _cells.Count; i++)
-                _cells[i].gameObject.SetActive(false);
-
-            _cells[0].gameObject.SetActive(true);
-            _cells[1].gameObject.SetActive(true);
-            _cells[2].gameObject.SetActive(true);
-            _cells[0].BindPlain("双人", "面对面", "两人轮流走",
                 () => GameManager.Instance.StartGame(GameModeType.SkillXiangqi, 0));
             _cells[1].BindPlain("人机", "对电脑", "你执红先走",
                 () => GameManager.Instance.StartGame(GameModeType.SkillXiangqi, 1));
             _cells[2].BindPlain("自定义", "自己摆", "定制棋局",
                 () => GameManager.Instance.StartGame(GameModeType.SkillXiangqi, JieqiSession.EditorLevelIndex));
+            _cells[3].BindPlain("联机", "同WiFi", "开房或加入",
+                () => ShowLanLobby(XiangqiLanKind.Skill));
+        }
+
+        private void ShowLanLobby(XiangqiLanKind kind)
+        {
+            _lanKind = kind;
+            _lanLobby = true;
+            StopLanBrowse();
+            _lanBrowser = new XiangqiLanBrowser(kind);
+            if (!_lanBrowser.Start())
+            {
+                _lanBrowser.Dispose();
+                _lanBrowser = null;
+                _lanLobby = false;
+                UIManager.Instance?.ShowToast("当前平台不能局域网对战");
+                return;
+            }
+
+            RefreshTitle();
+            Rebuild();
+        }
+
+        private void RebuildLanLobby()
+        {
+            ApplyGridLayout();
+            var rooms = _lanBrowser != null ? _lanBrowser.Count : 0;
+            var count = rooms > 0 ? rooms + 1 : 2;
+            EnsureCells(count);
+            for (var i = 0; i < _cells.Count; i++)
+                _cells[i].gameObject.SetActive(i < count);
+
+            var hostIndex = _lanKind == XiangqiLanKind.Jieqi
+                ? JieqiSession.JieqiLanHostLevelIndex
+                : JieqiSession.SkillLanHostLevelIndex;
+            var guestIndex = _lanKind == XiangqiLanKind.Jieqi
+                ? JieqiSession.JieqiLanGuestLevelIndex
+                : JieqiSession.SkillLanGuestLevelIndex;
+            var mode = _lanKind == XiangqiLanKind.Jieqi
+                ? GameModeType.Jieqi
+                : GameModeType.SkillXiangqi;
+            var kind = _lanKind;
+            _cells[0].BindPlain("开房", "你执红", "等对方加入",
+                () => GameManager.Instance.StartGame(mode, hostIndex));
+            if (rooms == 0)
+            {
+                _cells[1].BindPlain("搜索", "同一WiFi", "正在找房间",
+                    () => UIManager.Instance?.ShowToast("还在找同一网络的房间"));
+                return;
+            }
+
+            for (var i = 0; i < rooms; i++)
+            {
+                if (!_lanBrowser.TryGet(i, out var ip))
+                    continue;
+                var host = ip;
+                _cells[i + 1].BindPlain("加入", host, "你执黑",
+                    () =>
+                    {
+                        XiangqiLanBrowser.QueueJoin(host, kind);
+                        GameManager.Instance.StartGame(mode, guestIndex);
+                    });
+            }
         }
 
         private void ShowJieqiEndgames()
@@ -261,6 +363,14 @@ namespace SmallGames
             grid.cellSize = new Vector2(188f, 176f);
             grid.spacing = new Vector2(16f, 16f);
             grid.padding = new RectOffset(8, 8, 8, 8);
+        }
+
+        private void StopLanBrowse()
+        {
+            if (_lanBrowser == null)
+                return;
+            _lanBrowser.Dispose();
+            _lanBrowser = null;
         }
 
         private void EnsureCells(int count)
