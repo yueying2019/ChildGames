@@ -178,7 +178,9 @@ namespace SmallGames
         TestWindow = 18,
         DevWindow = 19,
         Codex = 20,
-        LevelIntro = 21
+        LevelIntro = 21,
+        XiangqiNickname = 22,
+        XiangqiMatchup = 23
     }
 
     public sealed class ResultPayload

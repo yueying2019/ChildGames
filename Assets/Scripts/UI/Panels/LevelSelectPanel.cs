@@ -215,6 +215,32 @@ namespace SmallGames
             }
 
             ApplyGridLayout();
+            EnsureCells(6);
+            for (var i = 6; i < _cells.Count; i++)
+                _cells[i].gameObject.SetActive(false);
+
+            _cells[0].gameObject.SetActive(true);
+            _cells[1].gameObject.SetActive(true);
+            _cells[2].gameObject.SetActive(true);
+            _cells[3].gameObject.SetActive(true);
+            _cells[4].gameObject.SetActive(true);
+            _cells[5].gameObject.SetActive(true);
+            _cells[0].BindPlain("双人", "面对面", "两人轮流走",
+                () => GameManager.Instance.StartGame(GameModeType.Jieqi, 0));
+            _cells[1].BindPlain("人机", "对电脑", "你执红先走",
+                () => GameManager.Instance.StartGame(GameModeType.Jieqi, 1));
+            _cells[2].BindPlain("残局", "固定局面", "红先走", ShowJieqiEndgames);
+            _cells[3].BindPlain("自定义", "自己摆", "定制棋局",
+                () => GameManager.Instance.StartGame(GameModeType.Jieqi, JieqiSession.EditorLevelIndex));
+            _cells[4].BindPlain("联机", "自动匹配", "有人就加入",
+                () => TryStartOnline(GameModeType.Jieqi, JieqiSession.JieqiOnlineLevelIndex));
+            _cells[5].BindPlain("局域网", "同WiFi", "开房或加入",
+                () => ShowLanLobby(XiangqiLanKind.Jieqi));
+        }
+
+        private void RebuildSkillXiangqi()
+        {
+            ApplyGridLayout();
             EnsureCells(5);
             for (var i = 5; i < _cells.Count; i++)
                 _cells[i].gameObject.SetActive(false);
@@ -225,35 +251,31 @@ namespace SmallGames
             _cells[3].gameObject.SetActive(true);
             _cells[4].gameObject.SetActive(true);
             _cells[0].BindPlain("双人", "面对面", "两人轮流走",
-                () => GameManager.Instance.StartGame(GameModeType.Jieqi, 0));
-            _cells[1].BindPlain("人机", "对电脑", "你执红先走",
-                () => GameManager.Instance.StartGame(GameModeType.Jieqi, 1));
-            _cells[2].BindPlain("残局", "固定局面", "红先走", ShowJieqiEndgames);
-            _cells[3].BindPlain("自定义", "自己摆", "定制棋局",
-                () => GameManager.Instance.StartGame(GameModeType.Jieqi, JieqiSession.EditorLevelIndex));
-            _cells[4].BindPlain("联机", "同WiFi", "开房或加入",
-                () => ShowLanLobby(XiangqiLanKind.Jieqi));
-        }
-
-        private void RebuildSkillXiangqi()
-        {
-            ApplyGridLayout();
-            EnsureCells(4);
-            for (var i = 4; i < _cells.Count; i++)
-                _cells[i].gameObject.SetActive(false);
-
-            _cells[0].gameObject.SetActive(true);
-            _cells[1].gameObject.SetActive(true);
-            _cells[2].gameObject.SetActive(true);
-            _cells[3].gameObject.SetActive(true);
-            _cells[0].BindPlain("双人", "面对面", "两人轮流走",
                 () => GameManager.Instance.StartGame(GameModeType.SkillXiangqi, 0));
             _cells[1].BindPlain("人机", "对电脑", "你执红先走",
                 () => GameManager.Instance.StartGame(GameModeType.SkillXiangqi, 1));
             _cells[2].BindPlain("自定义", "自己摆", "定制棋局",
                 () => GameManager.Instance.StartGame(GameModeType.SkillXiangqi, JieqiSession.EditorLevelIndex));
-            _cells[3].BindPlain("联机", "同WiFi", "开房或加入",
+            _cells[3].BindPlain("联机", "自动匹配", "有人就加入",
+                () => TryStartOnline(GameModeType.SkillXiangqi, JieqiSession.SkillOnlineLevelIndex));
+            _cells[4].BindPlain("局域网", "同WiFi", "开房或加入",
                 () => ShowLanLobby(XiangqiLanKind.Skill));
+        }
+
+        /// <summary>联机前若没有昵称，先弹填写窗，不跳设置页。</summary>
+        private void TryStartOnline(GameModeType mode, int levelIndex)
+        {
+            if (!PlayerNickname.HasValue)
+            {
+                UIManager.Instance.Open(UIPanelId.XiangqiNickname, new XiangqiNicknamePayload
+                {
+                    Mode = mode,
+                    LevelIndex = levelIndex
+                });
+                return;
+            }
+
+            GameManager.Instance.StartGame(mode, levelIndex);
         }
 
         private void ShowLanLobby(XiangqiLanKind kind)

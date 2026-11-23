@@ -14,6 +14,8 @@ namespace SmallGames
         public const int SkillLanGuestLevelIndex = 2101;
         public const int JieqiLanHostLevelIndex = 2200;
         public const int JieqiLanGuestLevelIndex = 2201;
+        public const int SkillOnlineLevelIndex = 2110;
+        public const int JieqiOnlineLevelIndex = 2210;
 
         public override GameModeType Mode => SkillMatch ? GameModeType.SkillXiangqi : GameModeType.Jieqi;
 
@@ -40,15 +42,17 @@ namespace SmallGames
         }
 
         bool _lan;
+        bool _online;
         bool _lanHost;
         bool _lanReady;
         bool _lanBoardReady;
         string _lanFail;
         string _guestIp;
         int _lanSeed;
-        XiangqiLanLink _link;
+        IXiangqiPeerLink _link;
         LanPrompt _ask;
         Coroutine _endReveal;
+        Coroutine _matchup;
 
         public static bool IsSkillLanIndex(int levelIndex)
         {
@@ -65,6 +69,17 @@ namespace SmallGames
             return IsSkillLanIndex(levelIndex) || IsJieqiLanIndex(levelIndex);
         }
 
+        public static bool IsOnlineIndex(int levelIndex)
+        {
+            return levelIndex == SkillOnlineLevelIndex || levelIndex == JieqiOnlineLevelIndex;
+        }
+
+        /// <summary>局域网或公网联机，都不扣体力。</summary>
+        public static bool IsNetIndex(int levelIndex)
+        {
+            return IsLanIndex(levelIndex) || IsOnlineIndex(levelIndex);
+        }
+
         public static bool IsEditorIndex(int levelIndex)
         {
             return levelIndex == EditorLevelIndex;
@@ -76,6 +91,7 @@ namespace SmallGames
             _finished = false;
             _editor = false;
             _lan = false;
+            _online = false;
             _lanHost = false;
             _lanReady = false;
             _lanBoardReady = false;
@@ -93,6 +109,12 @@ namespace SmallGames
                     JieqiCamp.Red,
                     Random.Range(1, int.MaxValue));
                 _lanBoardReady = true;
+            }
+            else if (SkillMatch && IsOnlineIndex(LevelIndex))
+            {
+                // 公网匹配后再按角色摆盘。
+                _lan = true;
+                _online = true;
             }
             else if (SkillMatch && IsSkillLanIndex(LevelIndex))
             {
@@ -115,9 +137,14 @@ namespace SmallGames
                     Random.Range(1, int.MaxValue));
                 _lanBoardReady = true;
             }
+            else if (IsOnlineIndex(LevelIndex))
+            {
+                _lan = true;
+                _online = true;
+            }
             else if (IsJieqiLanIndex(LevelIndex))
             {
-                // 揭棋联机：房主先发牌；加入方等 Hello 里的种子再 Deal，保证暗子一致。
+                // 揭棋局域网：房主先发牌；加入方等 Hello 里的种子再 Deal，保证暗子一致。
                 _lan = true;
                 _lanHost = LevelIndex == JieqiLanHostLevelIndex;
                 if (_lanHost)
@@ -171,9 +198,16 @@ namespace SmallGames
                 _view.LocalMove += OnLocalMove;
                 _view.LanDrawClicked += OnLanDraw;
                 _view.LanResignClicked += OnLanResign;
-                _view.SetSeat(_lanHost ? JieqiCamp.Red : JieqiCamp.Black);
                 _view.SetLocked(true);
-                BeginLan();
+                if (_online)
+                {
+                    BeginOnline();
+                }
+                else
+                {
+                    _view.SetSeat(_lanHost ? JieqiCamp.Red : JieqiCamp.Black);
+                    BeginLan();
+                }
             }
             else
             {
@@ -204,10 +238,21 @@ namespace SmallGames
                 }
 
                 _lanReady = true;
-                if (_view != null)
-                    _view.SetLanActions(!_finished);
-                LockBoard();
-                Sync();
+                if (_online)
+                {
+                    if (_view != null)
+                        _view.SetLanActions(false);
+                    LockBoard();
+                    Sync();
+                    BeginOnlineMatchup();
+                }
+                else
+                {
+                    if (_view != null)
+                        _view.SetLanActions(!_finished);
+                    LockBoard();
+                    Sync();
+                }
             }
 
             while (_link.TryTake(out var kind, out var fromX, out var fromY, out var toX, out var toY, out var ply))
@@ -230,18 +275,75 @@ namespace SmallGames
             }
 
             if (_link.Failed && !_finished)
-                FailLan();
+                HandleLinkFailed();
+        }
+
+        /// <summary>对局已开始且对方离开/掉线：判本方胜；否则只提示断线。</summary>
+        void HandleLinkFailed()
+        {
+            if (_lanReady
+                && _link != null
+                && _link.PeerAbandoned
+                && _match != null
+                && _match.Engine.Outcome == JieqiOutcome.Playing)
+            {
+                WinByOpponentLeft();
+                return;
+            }
+
+            FailLan();
+        }
+
+        void WinByOpponentLeft()
+        {
+            if (_finished || _match == null)
+                return;
+            UIManager.Instance?.ShowToast("对方离开，你获胜");
+            var winner = _match.HumanCamp == JieqiCamp.Red
+                ? JieqiOutcome.RedWin
+                : JieqiOutcome.BlackWin;
+            FinishAgreed(winner);
+        }
+
+        void BeginOnlineMatchup()
+        {
+            if (_matchup != null)
+                return;
+            _matchup = StartCoroutine(ShowOnlineMatchup());
+        }
+
+        IEnumerator ShowOnlineMatchup()
+        {
+            var local = PlayerNickname.Current;
+            var peer = "对手";
+            if (_link is XiangqiOnlineLink online)
+                peer = PlayerNickname.DisplayOrDefault(online.PeerName, "对手");
+            UIManager.Instance?.Open(UIPanelId.XiangqiMatchup, new XiangqiMatchupPayload
+            {
+                LocalName = local,
+                PeerName = peer
+            });
+            yield return new WaitForSecondsRealtime(XiangqiMatchupPanel.ShowSeconds + 0.05f);
+            _matchup = null;
+            if (UIManager.Instance != null && UIManager.Instance.IsOpen(UIPanelId.XiangqiMatchup))
+                UIManager.Instance.Close(UIPanelId.XiangqiMatchup);
+            if (_finished || _view == null)
+                yield break;
+            _view.SetLanActions(true);
+            LockBoard();
+            Sync();
         }
 
         void BeginLan()
         {
-            _link = new XiangqiLanLink();
+            var link = new XiangqiLanLink();
+            _link = link;
             var kind = SkillMatch ? XiangqiLanKind.Skill : XiangqiLanKind.Jieqi;
             if (!_lanHost && string.IsNullOrEmpty(_guestIp))
                 _guestIp = XiangqiLanBrowser.TakeJoin(kind);
             var ok = _lanHost
-                ? _link.StartHost(kind, _lanSeed)
-                : _link.StartGuest(kind, _guestIp);
+                ? link.StartHost(kind, _lanSeed)
+                : link.StartGuest(kind, _guestIp);
             if (ok)
                 return;
             FailLan();
@@ -249,18 +351,73 @@ namespace SmallGames
             _link = null;
         }
 
-        /// <summary>揭棋加入方在拿到种子后才摆盘。技能象棋开局时已经摆好。</summary>
+        void BeginOnline()
+        {
+            if (!XiangqiOnlineLink.CanUse())
+            {
+                FailLan("当前平台不能联网对战");
+                return;
+            }
+
+            var link = new XiangqiOnlineLink();
+            _link = link;
+            var kind = SkillMatch ? XiangqiLanKind.Skill : XiangqiLanKind.Jieqi;
+            _lanSeed = Random.Range(1, int.MaxValue);
+            if (link.Start(kind, _lanSeed, PlayerNickname.Current))
+                return;
+            FailLan(link.FailMessage);
+            _link.Dispose();
+            _link = null;
+        }
+
+        /// <summary>揭棋加入方在拿到种子后才摆盘。公网匹配成功后按角色摆盘。</summary>
         bool EnsureLanBoard()
         {
             if (_lanBoardReady)
                 return true;
-            if (_lanHost || _link == null || _view == null || _match == null)
+            if (_link == null || _view == null || _match == null)
+                return false;
+            if (_online)
+                return EnsureOnlineBoard();
+            // 局域网房主开局已摆盘；加入方等种子。
+            if (_lanHost)
                 return false;
             var seed = _link.DealSeed;
             if (seed < 1)
                 return false;
             _lanSeed = seed;
             _match.Start(JieqiPlayMode.Lan, seed, JieqiCamp.Black);
+            _view.Play(_match);
+            _lanBoardReady = true;
+            return true;
+        }
+
+        bool EnsureOnlineBoard()
+        {
+            if (!_link.Ready)
+                return false;
+            _lanHost = _link.IsHost;
+            if (SkillMatch)
+            {
+                _match.Engine.DealSkill();
+                _match.StartOnCurrent(
+                    JieqiPlayMode.Lan,
+                    _lanHost ? JieqiCamp.Red : JieqiCamp.Black,
+                    1);
+            }
+            else
+            {
+                var seed = _lanHost ? _lanSeed : _link.DealSeed;
+                if (seed < 1)
+                    return false;
+                _lanSeed = seed;
+                _match.Start(
+                    JieqiPlayMode.Lan,
+                    seed,
+                    _lanHost ? JieqiCamp.Red : JieqiCamp.Black);
+            }
+
+            _view.SetSeat(_lanHost ? JieqiCamp.Red : JieqiCamp.Black);
             _view.Play(_match);
             _lanBoardReady = true;
             return true;
@@ -526,7 +683,11 @@ namespace SmallGames
             if (_lanFail != null)
                 return _lanFail;
             if (_lan && !_lanReady)
+            {
+                if (_online)
+                    return _link != null && _link.IsHost ? "等待对手" : "正在匹配";
                 return _lanHost ? "等待加入 " + XiangqiLanNet.LocalIp() : "正在连接";
+            }
             var outcome = _match.Engine.Outcome;
             var head = string.IsNullOrEmpty(_puzzleTitle) ? null : _puzzleTitle;
             if (outcome == JieqiOutcome.Draw)
@@ -643,6 +804,14 @@ namespace SmallGames
         void Unbind()
         {
             CancelEndReveal();
+            if (_matchup != null)
+            {
+                StopCoroutine(_matchup);
+                _matchup = null;
+            }
+
+            if (UIManager.Instance != null && UIManager.Instance.IsOpen(UIPanelId.XiangqiMatchup))
+                UIManager.Instance.Close(UIPanelId.XiangqiMatchup);
             if (_link != null)
             {
                 _link.Dispose();

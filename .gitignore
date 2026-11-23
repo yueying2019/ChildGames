@@ -126,7 +126,7 @@ playground.xcworkspace
 /[Tt]emp/
 /[Oo]bj/
 /[Bb]uild/
-/[Bb]uilds/
+# Builds/ 含 Android APK，需要进仓库（见文末例外）
 /[Ll]ogs/
 /[Uu]ser[Ss]ettings/
 /[Mm]emory[Cc]aptures/
@@ -209,6 +209,10 @@ x86/
 # 补字工具下载的完整 Noto Sans SC，不进仓库
 Tools/FontCache/
 
-# 仓库里只保留这一份发布包，其余 apk 仍忽略
+# 仓库里保留发布包；其余路径下的 apk 仍由上方 *.apk 忽略
 !/Apk/
 !/Apk/*.apk
+!/Builds/
+!/Builds/**
+!/Builds/**/*.apk
+!/Builds/**/*.aab

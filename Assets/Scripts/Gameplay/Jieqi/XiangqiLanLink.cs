@@ -12,7 +12,7 @@ namespace SmallGames
     /// 加入优先直连房主；连不上时发 UDP 请求，由房主回拨（避开电脑防火墙拦入站）。
     /// 网络线程只入队，走子、和棋和认输必须在主线程 <see cref="TryTake"/>。
     /// </summary>
-    public sealed class XiangqiLanLink : IDisposable
+    public sealed class XiangqiLanLink : IXiangqiPeerLink
     {
         struct Packed
         {
@@ -48,6 +48,7 @@ namespace SmallGames
         readonly Queue<Inbox> _inbox = new Queue<Inbox>(32);
         XiangqiLanKind _kind;
         int _dealSeed;
+        bool _isHost;
         byte[] _beacon;
         byte[] _helloBody;
 
@@ -58,6 +59,7 @@ namespace SmallGames
         bool _run;
         bool _ready;
         bool _failed;
+        bool _peerAbandoned;
         string _failMessage;
 
         public bool Ready
@@ -87,6 +89,15 @@ namespace SmallGames
             }
         }
 
+        public bool PeerAbandoned
+        {
+            get
+            {
+                lock (_gate)
+                    return _peerAbandoned;
+            }
+        }
+
         /// <summary>加入方从房主 Hello 里拿到的发牌种子。揭棋用它对齐暗子。</summary>
         public int DealSeed
         {
@@ -97,12 +108,22 @@ namespace SmallGames
             }
         }
 
+        public bool IsHost
+        {
+            get
+            {
+                lock (_gate)
+                    return _isHost;
+            }
+        }
+
         /// <param name="dealSeed">揭棋发牌种子；技能象棋可传 1。</param>
         public bool StartHost(XiangqiLanKind kind, int dealSeed)
         {
             if (!CanUseSockets())
                 return false;
             _kind = kind;
+            _isHost = true;
             _dealSeed = dealSeed < 1 ? 1 : dealSeed;
             _helloBody = PackSeed(_dealSeed);
             XiangqiLanNet.AcquireWifi();
@@ -138,6 +159,7 @@ namespace SmallGames
             }
 
             _kind = kind;
+            _isHost = false;
             XiangqiLanNet.AcquireWifi();
             _run = true;
             _thread = new Thread(() => GuestLoop(ip));
@@ -673,6 +695,10 @@ namespace SmallGames
                 _failed = true;
                 _failMessage = message;
                 _ready = false;
+                if (!string.IsNullOrEmpty(message)
+                    && (message.IndexOf("对手", StringComparison.Ordinal) >= 0
+                        || message.IndexOf("离开", StringComparison.Ordinal) >= 0))
+                    _peerAbandoned = true;
             }
         }
 

@@ -24,6 +24,8 @@ namespace SmallGames
         public Text FxToggleState;
         public Toggle PaceToggle;
         public Text PaceState;
+        public InputField NicknameInput;
+        public Text NicknameValue;
 
         private float _sfxPreviewAt;
 
@@ -66,6 +68,7 @@ namespace SmallGames
                 _sfxPreviewAt = Time.unscaledTime;
                 AudioManager.Instance?.PlayClick();
             });
+            BindNickname();
         }
 
         public override void OnOpen(object payload)
@@ -89,6 +92,7 @@ namespace SmallGames
                 MusicValue.text = Percent(data.MusicVolume);
             if (SfxValue != null)
                 SfxValue.text = Percent(data.SfxVolume);
+            ShowNickname(data.Nickname);
         }
 
         private void ResetDefaults()
@@ -103,6 +107,28 @@ namespace SmallGames
         {
             SettingsRepository.Save();
             AudioManager.Instance?.ApplySettings();
+        }
+
+        void BindNickname()
+        {
+            if (NicknameInput == null)
+                return;
+            NicknameInput.characterLimit = PlayerNickname.MaxLength;
+            NicknameInput.onEndEdit.RemoveAllListeners();
+            NicknameInput.onEndEdit.AddListener(text =>
+            {
+                PlayerNickname.Set(text);
+                ShowNickname(PlayerNickname.Current);
+            });
+        }
+
+        void ShowNickname(string raw)
+        {
+            var name = PlayerNickname.Sanitize(raw);
+            if (NicknameInput != null)
+                NicknameInput.SetTextWithoutNotify(name);
+            if (NicknameValue != null)
+                NicknameValue.text = string.IsNullOrEmpty(name) ? "未设置" : name;
         }
 
         private void BindPace()

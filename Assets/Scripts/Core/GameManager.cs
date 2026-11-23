@@ -392,10 +392,8 @@ namespace SmallGames
 
         static bool IsXiangqiLan(GameModeType mode, int levelIndex)
         {
-            if (mode == GameModeType.SkillXiangqi)
-                return JieqiSession.IsSkillLanIndex(levelIndex);
-            if (mode == GameModeType.Jieqi)
-                return JieqiSession.IsJieqiLanIndex(levelIndex);
+            if (mode == GameModeType.SkillXiangqi || mode == GameModeType.Jieqi)
+                return JieqiSession.IsNetIndex(levelIndex);
             return false;
         }
 

@@ -27,6 +27,8 @@ namespace SmallGames
         public const string TestWindow = "UI/TestWindow";
         public const string DevWindow = "UI/DevWindow";
         public const string Codex = "UI/handbook";
+        public const string XiangqiNickname = "UI/XiangqiNickname";
+        public const string XiangqiMatchup = "UI/XiangqiMatchup";
         public const string CatMascot = "UI/CatMascot";
         public const string CjkFont = "Font/NotoSansSC-UI";
 

@@ -35,7 +35,9 @@ namespace SmallGames
             { UIPanelId.LevelSelect, 45 },
             { UIPanelId.Settings, 40 },
             { UIPanelId.TestWindow, 46 },
-            { UIPanelId.DevWindow, 47 }
+            { UIPanelId.DevWindow, 47 },
+            { UIPanelId.XiangqiNickname, 48 },
+            { UIPanelId.XiangqiMatchup, 49 }
         };
 
         /// <summary>
@@ -265,6 +267,8 @@ namespace SmallGames
             Register<TestWindowPanel>(UIPanelId.TestWindow, UILayer.Popup, true, UiPrefabs.TestWindow);
             Register<DevWindowPanel>(UIPanelId.DevWindow, UILayer.Popup, true, UiPrefabs.DevWindow);
             Register<CodexPanel>(UIPanelId.Codex, UILayer.Popup, true, UiPrefabs.Codex);
+            Register<XiangqiNicknamePanel>(UIPanelId.XiangqiNickname, UILayer.Popup, true, UiPrefabs.XiangqiNickname);
+            Register<XiangqiMatchupPanel>(UIPanelId.XiangqiMatchup, UILayer.Popup, true, UiPrefabs.XiangqiMatchup);
         }
 
         private void Register<T>(UIPanelId id, UILayer layer, bool overlay, string path) where T : UIPanel
