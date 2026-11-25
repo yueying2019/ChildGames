@@ -207,5 +207,30 @@ namespace SmallGames.Tests
             Assert.AreEqual(moves, engine.MovesLeft);
             Assert.IsFalse(engine.GoalMet());
         }
+
+        [Test]
+        public void DetonateLeftover_清周围后棋盘补满()
+        {
+            var level = MakeLevel(8, 8, 5, 8);
+            var engine = new Match3Engine(42);
+            engine.Load(level);
+            Assert.Greater(engine.MovesLeft, 0);
+
+            var convert = engine.ConvertLeftoverMoves();
+            Assert.IsTrue(convert.Applied, "剩余步应能转成特效");
+            engine.SetMovesLeft(0);
+            var boom = engine.DetonateLeftoverSpecials();
+            Assert.IsTrue(boom.Applied);
+
+            for (var y = 0; y < engine.Height; y++)
+            {
+                for (var x = 0; x < engine.Width; x++)
+                {
+                    if (!engine.IsPlayable(x, y))
+                        continue;
+                    Assert.IsNotNull(engine.GetTile(x, y), "结算特效后可玩格必须有子 ({0},{1})", x, y);
+                }
+            }
+        }
     }
 }

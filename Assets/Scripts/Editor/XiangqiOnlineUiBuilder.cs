@@ -44,6 +44,16 @@ namespace SmallGames.Editor
             Debug.Log("[象棋联机UI] nickname=" + nick + " matchup=" + match);
         }
 
+        /// <summary>batchmode：-executeMethod SmallGames.Editor.XiangqiOnlineUiBuilder.PatchSettingsCli</summary>
+        public static void PatchSettingsCli()
+        {
+            var ok = PatchSettings();
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+            Debug.Log("[Settings] 昵称行=" + (ok ? "已添加/已存在" : "失败"));
+            EditorApplication.Exit(ok ? 0 : 1);
+        }
+
         static GameObject BuildNickname()
         {
             var root = new GameObject("XiangqiNickname", typeof(RectTransform));
@@ -274,9 +284,25 @@ namespace SmallGames.Editor
                 return false;
             }
 
+            var windowRect = window as RectTransform;
+            if (windowRect != null && windowRect.sizeDelta.y < 880f)
+                windowRect.sizeDelta = new Vector2(windowRect.sizeDelta.x, 880f);
+
             var row = Object.Instantiate(template, window);
             row.name = "昵称Row";
-            row.SetAsFirstSibling();
+            // 紧挨标题下方，避免盖住音乐行。
+            var title = window.Find("Title");
+            row.SetSiblingIndex(title != null ? title.GetSiblingIndex() + 1 : 0);
+            var rowRect = row.GetComponent<RectTransform>();
+            if (rowRect != null)
+            {
+                rowRect.anchorMin = new Vector2(0.5f, 0.5f);
+                rowRect.anchorMax = new Vector2(0.5f, 0.5f);
+                rowRect.pivot = new Vector2(0.5f, 0.5f);
+                rowRect.sizeDelta = new Vector2(620f, 59f);
+                rowRect.anchoredPosition = new Vector2(0f, 310f);
+            }
+
             var nameLabel = row.Find("Name");
             if (nameLabel != null)
             {
@@ -293,7 +319,7 @@ namespace SmallGames.Editor
                 Object.DestroyImmediate(child.gameObject);
             }
 
-            var inputBg = MakeImage("InputBg", row.GetComponent<RectTransform>(), Grey, true);
+            var inputBg = MakeImage("InputBg", rowRect, Grey, true);
             inputBg.type = Image.Type.Sliced;
             var inputRect = inputBg.rectTransform;
             inputRect.anchorMin = new Vector2(1f, 0.5f);

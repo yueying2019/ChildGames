@@ -887,7 +887,7 @@ namespace SmallGames.Tests
             Assert.IsTrue(engine.EditorMove(fromX, fromY, 4, 5, out _));
             Assert.IsTrue(engine.TryView(4, 5, out var moved));
             Assert.IsTrue(moved.Occupied);
-            Assert.AreEqual(hiddenBefore, moved.FaceDown);
+            Assert.IsFalse(moved.FaceDown, "编辑移动时暗子应揭开");
             Assert.IsFalse(engine.EditorMove(4, 9, 4, 6, out var palace));
             Assert.AreEqual("将帅不能出九宫", palace);
             Assert.IsTrue(engine.TryView(4, 9, out var shuai));
@@ -916,6 +916,53 @@ namespace SmallGames.Tests
             Assert.Greater(hidden, 0);
             Assert.AreEqual(JieqiOutcome.Playing, engine.Outcome);
             Assert.IsFalse(engine.EditorUndo());
+        }
+
+        [Test]
+        public void Editor_ToggleRevealAndCoverAll()
+        {
+            var engine = new JieqiEngine();
+            engine.Deal(5);
+            Assert.IsTrue(engine.HasFaceDownPieces());
+
+            var x = -1;
+            var y = -1;
+            for (var ry = 0; ry < JieqiEngine.Ranks && x < 0; ry++)
+            {
+                for (var rx = 0; rx < JieqiEngine.Files; rx++)
+                {
+                    if (!engine.TryView(rx, ry, out var view) || !view.Occupied || !view.FaceDown)
+                        continue;
+                    x = rx;
+                    y = ry;
+                    break;
+                }
+            }
+
+            Assert.GreaterOrEqual(x, 0);
+            Assert.IsTrue(engine.EditorToggleReveal(x, y, out _));
+            Assert.IsTrue(engine.TryView(x, y, out var opened));
+            Assert.IsFalse(opened.FaceDown);
+            Assert.IsTrue(engine.EditorToggleReveal(x, y, out _));
+            Assert.IsTrue(engine.TryView(x, y, out var closed));
+            Assert.IsTrue(closed.FaceDown);
+
+            Assert.IsFalse(engine.EditorToggleReveal(4, 9, out var kingMsg));
+            Assert.AreEqual("将帅不能盖住", kingMsg);
+
+            Assert.IsTrue(engine.EditorRevealAll());
+            Assert.IsFalse(engine.HasFaceDownPieces());
+            Assert.IsTrue(engine.EditorCoverAll());
+            Assert.IsTrue(engine.HasFaceDownPieces());
+            Assert.IsTrue(engine.TryView(4, 9, out var shuai));
+            Assert.IsFalse(shuai.FaceDown, "将帅盖全场时仍保持明子");
+            Assert.IsTrue(engine.TryView(4, 0, out var jiang));
+            Assert.IsFalse(jiang.FaceDown);
+
+            Assert.IsTrue(engine.EditorEnsureRevealed(x, y));
+            Assert.IsTrue(engine.TryView(x, y, out var ensured));
+            Assert.IsFalse(ensured.FaceDown);
+            Assert.IsFalse(engine.EditorEnsureRevealed(x, y));
         }
 
         [Test]

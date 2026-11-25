@@ -48,6 +48,7 @@ namespace SmallGames
         public JieqiRoleCaptureFx RoleCaptureFx;
         public Button EditStartButton;
         public Button RevealAllButton;
+        public Button RevealButton;
         public Button CaptureButton;
         public Button MoveButton;
         public Button RestoreButton;
@@ -203,10 +204,15 @@ namespace SmallGames
             _editing = false;
             _skillCapture = skillCapture;
             _tool = EditorTool.None;
+            EnsureRevealButton();
             if (RevealAllButton != null)
                 RevealAllButton.gameObject.SetActive(!skillCapture);
+            if (RevealButton != null)
+                RevealButton.gameObject.SetActive(!skillCapture);
             if (skillCapture)
                 LayoutSkillButtons();
+            else
+                LayoutEditorButtons();
             if (EditStartButton != null)
                 EditStartButton.transform.parent.gameObject.SetActive(true);
             if (!_editorBound)
@@ -214,6 +220,7 @@ namespace SmallGames
                 _editorBound = true;
                 WireButton(EditStartButton, OnStartEdit);
                 WireButton(RevealAllButton, OnRevealAll);
+                WireButton(RevealButton, OnRevealTool);
                 WireButton(CaptureButton, OnCaptureTool);
                 WireButton(MoveButton, OnMoveTool);
                 WireButton(RestoreButton, OnRestore);
@@ -226,6 +233,7 @@ namespace SmallGames
                 _match.Engine.EditorCaptureOrigin();
             ShowEditLabel(false);
             SetTool(EditorTool.None);
+            RefreshRevealAllLabel();
             Refresh();
         }
 
@@ -1052,7 +1060,8 @@ namespace SmallGames
         {
             None = 0,
             Capture = 1,
-            Move = 2
+            Move = 2,
+            Reveal = 3
         }
 
         void ShowEditLabel(bool editing)
@@ -1097,6 +1106,7 @@ namespace SmallGames
             if (!_match.Engine.EditorRestoreOrigin())
                 return;
             _match.AbandonHistory();
+            RefreshRevealAllLabel();
             Refresh();
             Changed?.Invoke();
         }
@@ -1106,14 +1116,24 @@ namespace SmallGames
             if (!EnsureEditing() || _match == null)
                 return;
             SetTool(EditorTool.None);
-            if (!_match.Engine.EditorRevealAll())
+            var cover = !_match.Engine.HasFaceDownPieces();
+            var ok = cover ? _match.Engine.EditorCoverAll() : _match.Engine.EditorRevealAll();
+            if (!ok)
             {
-                UIManager.Instance?.ShowToast("没有暗棋");
+                UIManager.Instance?.ShowToast(cover ? "没有可盖住的棋" : "没有暗棋");
                 return;
             }
 
+            RefreshRevealAllLabel();
             Refresh();
             Changed?.Invoke();
+        }
+
+        void OnRevealTool()
+        {
+            if (!EnsureEditing())
+                return;
+            SetTool(_tool == EditorTool.Reveal ? EditorTool.None : EditorTool.Reveal);
         }
 
         void OnCaptureTool()
@@ -1141,6 +1161,7 @@ namespace SmallGames
                 return;
             }
 
+            RefreshRevealAllLabel();
             Refresh();
             Changed?.Invoke();
         }
@@ -1157,12 +1178,46 @@ namespace SmallGames
             _tool = tool;
             _fromX = -1;
             _fromY = -1;
+            Latch(RevealButton, tool == EditorTool.Reveal);
             Latch(CaptureButton, tool == EditorTool.Capture);
             Latch(MoveButton, tool == EditorTool.Move);
             if (BoardClick != null)
                 BoardClick.SetListening(tool == EditorTool.Move);
             if (_editor)
                 Refresh();
+        }
+
+        void EnsureRevealButton()
+        {
+            if (RevealButton != null || CaptureButton == null)
+                return;
+            RevealButton = UnityEngine.Object.Instantiate(CaptureButton, CaptureButton.transform.parent);
+            RevealButton.name = "Reveal";
+            var label = RevealButton.GetComponentInChildren<Text>(true);
+            if (label != null)
+                label.text = "揭开";
+        }
+
+        void RefreshRevealAllLabel()
+        {
+            if (RevealAllButton == null)
+                return;
+            var label = RevealAllButton.GetComponentInChildren<Text>(true);
+            if (label == null)
+                return;
+            var hasDark = _match != null && _match.Engine.HasFaceDownPieces();
+            label.text = hasDark ? "全部揭开" : "全部盖住";
+        }
+
+        void LayoutEditorButtons()
+        {
+            Place(EditStartButton, 210f);
+            Place(RevealAllButton, 140f);
+            Place(RevealButton, 70f);
+            Place(CaptureButton, 0f);
+            Place(MoveButton, -70f);
+            Place(RestoreButton, -140f);
+            Place(UndoEditButton, -210f);
         }
 
         void LayoutSkillButtons()
@@ -1172,6 +1227,8 @@ namespace SmallGames
             Place(MoveButton, 0f);
             Place(RestoreButton, -84f);
             Place(UndoEditButton, -168f);
+            if (RevealButton != null)
+                RevealButton.gameObject.SetActive(false);
         }
 
         static void Place(Button button, float y)
@@ -1229,6 +1286,21 @@ namespace SmallGames
         {
             if (_locked || !_editing || _match == null)
                 return;
+            if (_tool == EditorTool.Reveal)
+            {
+                if (!_match.Engine.EditorToggleReveal(x, y, out var revealMessage))
+                {
+                    if (!string.IsNullOrEmpty(revealMessage))
+                        UIManager.Instance?.ShowToast(revealMessage);
+                    return;
+                }
+
+                RefreshRevealAllLabel();
+                Refresh();
+                Changed?.Invoke();
+                return;
+            }
+
             if (_tool == EditorTool.Capture)
             {
                 if (_skillCapture)
@@ -1259,7 +1331,11 @@ namespace SmallGames
                     return;
                 _fromX = x;
                 _fromY = y;
+                // 选中移动时暗子立刻揭开。
+                if (_match.Engine.EditorEnsureRevealed(x, y))
+                    RefreshRevealAllLabel();
                 Refresh();
+                Changed?.Invoke();
                 return;
             }
 
@@ -1272,6 +1348,7 @@ namespace SmallGames
 
             _fromX = -1;
             _fromY = -1;
+            RefreshRevealAllLabel();
             Refresh();
             Changed?.Invoke();
         }

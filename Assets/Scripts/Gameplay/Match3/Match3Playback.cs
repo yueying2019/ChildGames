@@ -73,28 +73,33 @@ namespace SmallGames
             if (_view._engine == null || _view._engine.Endless || _view._engine.MovesLeft <= 0)
                 yield break;
 
-            _view._animSpeed = 3f;
             try
             {
+                // 逻辑一次转完；表现约 0.1s 一个依次出现，全部完成后再统一引爆。
                 var convert = _view._engine.ConvertLeftoverMoves();
                 for (var i = 0; i < convert.Events.Count; i++)
                 {
                     var e = convert.Events[i];
                     if (e.Kind != Match3EventKind.SpawnSpecial)
                         continue;
-                    yield return AnimateLeftoverConvert(e);
-                    _view._engine.SetMovesLeft(_view._engine.MovesLeft - 1);
+                    yield return AnimateLeftoverConvertStep(e);
+                    _view._engine.SetMovesLeft(Mathf.Max(0, _view._engine.MovesLeft - 1));
                     _view.RefreshHud();
                 }
 
                 _view._engine.SetMovesLeft(0);
                 _view.RefreshHud();
+                yield return new WaitForSeconds(0.12f);
+
+                _view._animSpeed = 3f;
                 var boom = _view._engine.DetonateLeftoverSpecials();
                 if (boom.Events.Count == 0)
                     yield break;
 
                 _view._poppedIds.Clear();
-                yield return PlayEventList(boom.Events, true);
+                yield return PlayLeftoverBoom(boom.Events);
+                // 结算特效会把周围 view 先缩掉再回收；整板重建，保证补子可见。
+                _view.RebuildTiles();
                 _view.SyncFromEngine();
                 _view.RefreshHud();
                 _view.ApplyBonuses(boom);
@@ -103,6 +108,50 @@ namespace SmallGames
             {
                 _view._animSpeed = 1f;
             }
+        }
+
+        /// <summary>结算引爆：开头连续的 Blast 同时播放，再播消除/下落/补子。</summary>
+        private IEnumerator PlayLeftoverBoom(List<Match3BoardEvent> events)
+        {
+            if (events == null || events.Count == 0)
+                yield break;
+
+            var i = 0;
+            var blastCount = 0;
+            while (i + blastCount < events.Count && events[i + blastCount].Kind == Match3EventKind.Blast)
+                blastCount++;
+
+            if (blastCount > 0)
+            {
+                var pending = blastCount;
+                for (var b = 0; b < blastCount; b++)
+                {
+                    var blast = events[i + b];
+                    _view._audio?.PlaySpecial(blast.Special);
+                    _view.StartCoroutine(RunAndCount(AnimateBlast(blast), () => pending--));
+                }
+
+                while (pending > 0)
+                    yield return null;
+                i += blastCount;
+            }
+
+            if (i >= events.Count)
+                yield break;
+
+            // 把剩余事件接到临时列表再走原有播放，避免改 PlayEventList 签名。
+            var rest = new List<Match3BoardEvent>(events.Count - i);
+            for (var n = i; n < events.Count; n++)
+                rest.Add(events[n]);
+            yield return PlayEventList(rest, true);
+        }
+
+        private IEnumerator RunAndCount(IEnumerator routine, System.Action onDone)
+        {
+            if (routine != null)
+                yield return routine;
+            if (onDone != null)
+                onDone();
         }
 
         private IEnumerator PlayEventList(List<Match3BoardEvent> events, bool skipGuides)
@@ -175,15 +224,15 @@ namespace SmallGames
             }
         }
 
-        private IEnumerator AnimateLeftoverConvert(Match3BoardEvent e)
+        /// <summary>单步转化约 0.1s：短飞入 + 落点变特效。</summary>
+        private IEnumerator AnimateLeftoverConvertStep(Match3BoardEvent e)
         {
             _view._audio?.PlayMatch();
-            yield return FlyHudToCell(e);
+            yield return FlyHudToCell(e, 0.1f);
             AnimateSpawnSpecial(e);
-            yield return PunchTile(e.Id);
         }
 
-        private IEnumerator FlyHudToCell(Match3BoardEvent e)
+        private IEnumerator FlyHudToCell(Match3BoardEvent e, float duration = 0.28f)
         {
             if (_view.MovesText == null || _view.BoardRoot == null)
                 yield break;
@@ -201,8 +250,8 @@ namespace SmallGames
             image.color = Color.white;
             image.preserveAspect = true;
             image.raycastTarget = false;
-            const float duration = 0.28f;
-            var flying = UITween.Custom(rect, _view.Dur(duration), u =>
+            // 转化节奏不用 animSpeed，保证约 0.1s 一个。
+            var flying = UITween.Custom(rect, duration, u =>
             {
                 if (rect == null)
                     return;

@@ -414,20 +414,22 @@ namespace SmallGames
             return true;
         }
 
-        /// <summary>把还扣着的子全部翻开。没有暗子时不记撤销。</summary>
-        public bool EditorRevealAll()
+        /// <summary>是否还有活着的暗子。</summary>
+        public bool HasFaceDownPieces()
         {
-            var any = false;
             for (var i = 0; i < _pieceCount; i++)
             {
                 if (_pieces[i].Alive && _pieces[i].FaceDown)
-                {
-                    any = true;
-                    break;
-                }
+                    return true;
             }
 
-            if (!any)
+            return false;
+        }
+
+        /// <summary>把还扣着的子全部翻开。没有暗子时不记撤销。</summary>
+        public bool EditorRevealAll()
+        {
+            if (!HasFaceDownPieces())
                 return false;
 
             PushEditor();
@@ -442,6 +444,80 @@ namespace SmallGames
                 _pieces[i] = piece;
             }
 
+            return true;
+        }
+
+        /// <summary>把除将、帅外的明子全部盖回去。没有可盖的子时不记撤销。</summary>
+        public bool EditorCoverAll()
+        {
+            var any = false;
+            for (var i = 0; i < _pieceCount; i++)
+            {
+                if (!_pieces[i].Alive || _pieces[i].FaceDown || _pieces[i].Role == JieqiRole.King)
+                    continue;
+                any = true;
+                break;
+            }
+
+            if (!any)
+                return false;
+
+            PushEditor();
+            for (var i = 0; i < _pieceCount; i++)
+            {
+                if (!_pieces[i].Alive || _pieces[i].Role == JieqiRole.King)
+                    continue;
+                var piece = _pieces[i];
+                piece.FaceDown = true;
+                _pieces[i] = piece;
+            }
+
+            return true;
+        }
+
+        /// <summary>揭开或盖住这一格。将、帅不能盖住。</summary>
+        public bool EditorToggleReveal(int x, int y, out string message)
+        {
+            message = null;
+            if (!OnBoard(x, y))
+                return false;
+            var id = _board[Index(x, y)];
+            if (id < 0)
+                return false;
+            var piece = _pieces[id];
+            if (!piece.Alive)
+                return false;
+            if (piece.Role == JieqiRole.King && !piece.FaceDown)
+            {
+                message = "将帅不能盖住";
+                return false;
+            }
+
+            PushEditor();
+            piece.FaceDown = !piece.FaceDown;
+            if (!piece.FaceDown && (piece.Printed == JieqiCamp.Red || piece.Printed == JieqiCamp.Black))
+                piece.Controller = piece.Printed;
+            _pieces[id] = piece;
+            return true;
+        }
+
+        /// <summary>若是暗子则揭开并记撤销；已是明子则不变。</summary>
+        public bool EditorEnsureRevealed(int x, int y)
+        {
+            if (!OnBoard(x, y))
+                return false;
+            var id = _board[Index(x, y)];
+            if (id < 0)
+                return false;
+            var piece = _pieces[id];
+            if (!piece.Alive || !piece.FaceDown)
+                return false;
+
+            PushEditor();
+            piece.FaceDown = false;
+            if (piece.Printed == JieqiCamp.Red || piece.Printed == JieqiCamp.Black)
+                piece.Controller = piece.Printed;
+            _pieces[id] = piece;
             return true;
         }
 
@@ -528,7 +604,7 @@ namespace SmallGames
             return true;
         }
 
-        /// <summary>把子挪到空位。不翻开，也不走正常走法。将、帅不能出九宫。</summary>
+        /// <summary>把子挪到空位。暗子移动时揭开。将、帅不能出九宫。</summary>
         public bool EditorMove(int fromX, int fromY, int toX, int toY, out string message)
         {
             message = null;
@@ -551,6 +627,13 @@ namespace SmallGames
 
             PushEditor();
             _board[Index(fromX, fromY)] = -1;
+            if (piece.FaceDown)
+            {
+                piece.FaceDown = false;
+                if (piece.Printed == JieqiCamp.Red || piece.Printed == JieqiCamp.Black)
+                    piece.Controller = piece.Printed;
+            }
+
             piece.X = toX;
             piece.Y = toY;
             _pieces[id] = piece;

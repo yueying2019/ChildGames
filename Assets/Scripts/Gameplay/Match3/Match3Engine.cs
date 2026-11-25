@@ -212,6 +212,9 @@ namespace SmallGames
             ApplyGravity(result.Events);
             Fill(result.Events);
             ResolveStable(result.Events, 1, false);
+            // 结算特效清周围后必须补满：连锁后再扫一遍空位，避免留下空洞。
+            ApplyGravity(result.Events);
+            Fill(result.Events);
             _leftoverSpecials.Clear();
             result.Applied = result.Events.Count > 0;
             result.BonusMoves = _bonusMoves;
